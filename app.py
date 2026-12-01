@@ -1,8 +1,12 @@
-
 import logging
 import queue
 import threading
 import math
+import time
+import re
+
+from collections import deque
+
 import gradio as gr
 import numpy as np
 import pandas as pd
@@ -18,17 +22,19 @@ from agents.ensemble_agent import EnsembleAgent
 # ============================================================
 
 class QueueHandler(logging.Handler):
-    """
-    Capture agent execution logs and place them in a queue
-    for real-time display in the Gradio interface.
-    """
+    """Capture agent execution logs for display in the UI."""
 
     def __init__(self, log_queue):
         super().__init__()
         self.log_queue = log_queue
 
     def emit(self, record):
-        self.log_queue.put(self.format(record))
+        message = self.format(record)
+
+        # Remove ANSI color codes from console log messages
+        message = re.sub(r"\x1b\[[0-9;]*m", "", message)
+
+        self.log_queue.put(message)
 
 
 # ============================================================
@@ -42,10 +48,8 @@ class App:
     """
 
     def __init__(self, collection):
-        """
-        Initialize the application with an existing
-        ChromaDB collection.
-        """
+        """Initialize the application with an existing collection."""
+
         self.collection = collection
         self.agent = None
 
@@ -54,12 +58,15 @@ class App:
     # --------------------------------------------------------
 
     def get_agent(self):
-        """
-        Initialize the Ensemble Agent once and reuse it
-        for subsequent price predictions.
-        """
+        """Initialize the Ensemble Agent once and reuse it."""
+
         if self.agent is None:
+
+            print("Initializing Ensemble Agent...", flush=True)
+
             self.agent = EnsembleAgent(self.collection)
+
+            print("Ensemble Agent initialized.", flush=True)
 
         return self.agent
 
@@ -68,10 +75,7 @@ class App:
     # --------------------------------------------------------
 
     def price_plot(self, estimate=None, listed_price=None):
-        """
-        Generate an interactive bar chart comparing the
-        estimated product price with the listed price.
-        """
+        """Generate a bar chart comparing product prices."""
 
         labels, prices, colors = [], [], []
 
@@ -108,28 +112,105 @@ class App:
         return fig
 
     # --------------------------------------------------------
+    # Diagnostic Test: Static Output Rendering
+    # --------------------------------------------------------
+
+    def test_prediction(self, description, listed_price, history):
+        """
+        Test Gradio output rendering without executing the agents.
+        """
+
+        print("Static output test started.", flush=True)
+
+        estimate = 123.03
+        history = list(history or [])
+
+        history.append([
+            "[TEST] " + (description or "Example product"),
+            estimate,
+            None,
+            None
+        ])
+
+        print("Returning static test outputs.", flush=True)
+
+        return (
+            f"${estimate:,.2f}",
+            "Diagnostic test — not a model prediction.",
+            "Static output rendering test completed.",
+            self.price_plot(estimate),
+            history,
+            history
+        )
+
+    # --------------------------------------------------------
+    # Diagnostic Test: Generator Streaming
+    # --------------------------------------------------------
+
+    def test_streaming(self, description, listed_price, history):
+        """
+        Test generator-based streaming independently of inference.
+        """
+
+        print("Generator streaming test started.", flush=True)
+
+        yield (
+            "Testing...",
+            "",
+            "Testing generator streaming...",
+            gr.skip(),
+            gr.skip(),
+            gr.skip()
+        )
+
+        time.sleep(2)
+
+        print("Returning generator test outputs.", flush=True)
+
+        yield (
+            "$123.03",
+            "Diagnostic test — not a model prediction.",
+            "Generator streaming completed successfully.",
+            self.price_plot(123.03),
+            gr.skip(),
+            gr.skip()
+        )
+
+    # --------------------------------------------------------
     # Product Price Prediction and Execution Logging
     # --------------------------------------------------------
 
     def predict(self, description, listed_price, history):
         """
-        Generate a product price estimate using the Ensemble
-        Agent while streaming execution logs to the interface.
+        Execute ensemble inference and stream agent execution
+        logs and prediction results to the Gradio interface.
         """
 
-        # Validate user input
+        print("Prediction callback started.", flush=True)
+
+        # Validate product description
         description = (description or "").strip()
 
         if not description:
             raise gr.Error("Please enter a product description.")
 
+        # Treat zero as an unspecified listed price
+        if listed_price == 0:
+            listed_price = None
+
+        # Validate listed price when provided
         if listed_price is not None:
             if not math.isfinite(listed_price) or listed_price <= 0:
                 raise gr.Error("Enter a valid positive listed price.")
 
+        history = list(history or [])
+
         # Initialize queues for logs and prediction results
         log_queue = queue.Queue()
         result_queue = queue.Queue()
+
+        # Retain only the most recent 100 displayed log messages
+        logs = deque(maxlen=100)
 
         # Configure temporary logging handler
         handler = QueueHandler(log_queue)
@@ -147,15 +228,12 @@ class App:
         logger.setLevel(logging.INFO)
         logger.addHandler(handler)
 
-        logs = []
-        history = list(history or [])
-
         def worker():
-            """
-            Execute the Ensemble Agent in a background thread.
-            """
+            """Execute ensemble inference in a background thread."""
 
             try:
+                print("Background inference started.", flush=True)
+
                 estimate = float(
                     self.get_agent().price(description)
                 )
@@ -165,6 +243,11 @@ class App:
                     raise ValueError("Invalid price estimate.")
 
                 result_queue.put((estimate, None))
+
+                print(
+                    f"Background inference completed: ${estimate:,.2f}",
+                    flush=True
+                )
 
             except Exception as error:
                 logger.exception("Product price prediction failed.")
@@ -176,59 +259,63 @@ class App:
         )
 
         try:
-            thread.start()
 
-            # Display the initial prediction status
+            # Display the initial status before starting inference
             yield (
                 "Predicting...",
                 "",
                 "Initializing prediction framework...",
-                self.price_plot(),
-                history,
-                history
+                gr.skip(),
+                gr.skip(),
+                gr.skip()
             )
 
-            # Stream execution logs during inference
+            print("Initial UI update yielded.", flush=True)
+
+            # Start background inference
+            thread.start()
+
+            # Stream agent execution logs during inference
             while thread.is_alive() or not log_queue.empty():
 
                 try:
-                    logs.append(log_queue.get(timeout=0.2))
-
-                    yield (
-                        "Predicting...",
-                        "",
-                        "\n".join(logs[-100:]),
-                        gr.skip(),
-                        gr.skip(),
-                        gr.skip()
-                    )
+                    message = log_queue.get(timeout=0.2)
+                    logs.append(message)
 
                 except queue.Empty:
                     continue
 
+                # Collect available messages before updating the UI
+                while True:
+                    try:
+                        logs.append(log_queue.get_nowait())
+
+                    except queue.Empty:
+                        break
+
+                yield (
+                    "Predicting...",
+                    "",
+                    "\n".join(logs),
+                    gr.skip(),
+                    gr.skip(),
+                    gr.skip()
+                )
+
             thread.join()
 
-            # Retrieve the prediction result
+            print("Background worker finished.", flush=True)
+
+            # Retrieve the completed prediction
             try:
                 estimate, error = result_queue.get_nowait()
 
             except queue.Empty:
-                estimate = None
-                error = RuntimeError("No prediction result returned.")
+                raise RuntimeError("No prediction result returned.")
 
             # Handle unsuccessful predictions
             if error is not None:
-
-                yield (
-                    "Prediction failed",
-                    "",
-                    "\n".join(logs[-100:]),
-                    self.price_plot(),
-                    history,
-                    history
-                )
-
-                return
+                raise RuntimeError("Ensemble inference failed.") from error
 
             # Calculate the difference between listed and estimated prices
             difference = (
@@ -263,21 +350,56 @@ class App:
                 f"estimated price: ${estimate:,.2f}"
             )
 
-            # Return the prediction and updated interface
+            # Generate the final comparison plot
+            print("Generating comparison plot...", flush=True)
+
+            figure = self.price_plot(estimate, listed_price)
+
+            print("Comparison plot generated.", flush=True)
+            print("Returning prediction outputs to Gradio...", flush=True)
+
+            # Return the final prediction and updated interface
             yield (
                 f"${estimate:,.2f}",
                 comparison,
-                "\n".join(logs[-100:]),
-                self.price_plot(estimate, listed_price),
+                "\n".join(logs),
+                figure,
                 history,
                 history
             )
 
+            print("Final generator yield resumed.", flush=True)
+
+        except Exception as error:
+
+            logger.exception("Gradio prediction callback failed.")
+
+            logs.append(
+                "Prediction failed. Check the Colab console for details."
+            )
+
+            yield (
+                "Prediction failed",
+                "",
+                "\n".join(logs),
+                gr.skip(),
+                gr.skip(),
+                gr.skip()
+            )
+
+            raise gr.Error(
+                "Unable to complete the prediction. "
+                "Check the Colab console for details."
+            ) from error
+
         finally:
-            # Remove the temporary handler to prevent duplicate logs
+
+            # Remove the temporary logging handler
             logger.removeHandler(handler)
             logger.setLevel(previous_level)
             handler.close()
+
+            print("Prediction callback cleanup completed.", flush=True)
 
     # --------------------------------------------------------
     # Three-Dimensional Semantic Embedding Visualization
@@ -285,11 +407,11 @@ class App:
 
     def get_embedding_plot(self, max_datapoints=800):
         """
-        Retrieve a subset of product embeddings from ChromaDB
-        and project them into three-dimensional space using t-SNE.
+        Retrieve existing ChromaDB embeddings and project
+        them into three-dimensional space using t-SNE.
         """
 
-        # Retrieve existing embeddings and associated metadata
+        # Retrieve embeddings and associated product information
         results = self.collection.get(
             limit=max_datapoints,
             include=["embeddings", "metadatas", "documents"]
@@ -311,7 +433,7 @@ class App:
             random_state=42
         ).fit_transform(embeddings)
 
-        # Organize projected embeddings and product information
+        # Organize projected embeddings and product metadata
         df = pd.DataFrame({
             "X": vectors[:, 0],
             "Y": vectors[:, 1],
@@ -365,10 +487,24 @@ class App:
     # Gradio User Interface
     # --------------------------------------------------------
 
-    def build(self):
+    def build(self, mode="production"):
         """
-        Construct the interactive ProductPrice.ai interface.
+        Construct the ProductPrice.ai interface.
+
+        Modes:
+            production: Execute actual ensemble inference.
+            static: Test static output rendering.
+            streaming: Test generator-based output streaming.
         """
+
+        callbacks = {
+            "production": self.predict,
+            "static": self.test_prediction,
+            "streaming": self.test_streaming
+        }
+
+        if mode not in callbacks:
+            raise ValueError(f"Unsupported application mode: {mode}")
 
         with gr.Blocks(
             title="ProductPrice.ai",
@@ -390,6 +526,12 @@ class App:
                 """
             )
 
+            if mode != "production":
+                gr.Markdown(
+                    f"**Diagnostic mode: {mode.upper()}** — "
+                    "No predictive models will be executed."
+                )
+
             # ------------------------------------------------
             # Product Input and Prediction Results
             # ------------------------------------------------
@@ -409,7 +551,9 @@ class App:
 
                     listed_price = gr.Number(
                         label="Listed Price (USD) — Optional",
-                        value=None
+                        value=0,
+                        minimum=0,
+                        info="Leave at 0 if the listed price is unknown."
                     )
 
                     predict_button = gr.Button(
@@ -528,7 +672,7 @@ class App:
             # ------------------------------------------------
 
             predict_button.click(
-                fn=self.predict,
+                fn=callbacks[mode],
                 inputs=[
                     description,
                     listed_price,
@@ -542,7 +686,8 @@ class App:
                     history_table,
                     history
                 ],
-                concurrency_limit=1
+                concurrency_limit=1,
+                show_progress="hidden"
             )
 
             # Application disclaimer
@@ -560,13 +705,13 @@ class App:
     # Application Launch
     # --------------------------------------------------------
 
-    def run(self, share=False, auth=None):
-        """
-        Launch the ProductPrice.ai Gradio application.
-        """
+    def run(self, share=False, auth=None, mode="production"):
+        """Launch the ProductPrice.ai Gradio application."""
 
-        return self.build().queue().launch(
+        return self.build(mode=mode).queue().launch(
             share=share,
             auth=auth,
-            inbrowser=False
+            inbrowser=False,
+            debug=True,
+            show_error=True
         )
