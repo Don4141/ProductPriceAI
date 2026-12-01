@@ -11,6 +11,27 @@ ProductPriceAI is an end-to-end AI and machine learning framework for predicting
 - Built a persistent ChromaDB vector database containing approximately **800,000 product embeddings** for semantic retrieval and RAG-based price prediction using GPT-5.1.
 - Developed a modular multi-agent ensemble framework and an interactive Gradio application for end-to-end product price prediction.
 
+## Model Performance and Comparative Evaluation
+
+<p align="center">
+  <img src="data/plots/ProductPriceAI_MAE.png"
+       alt="Comparative mean absolute error across ProductPriceAI prediction models"
+       width="850">
+</p>
+
+<p align="center">
+  <em><strong>Figure 1.</strong> Comparative performance of product price prediction models based on mean absolute error (MAE). Lower values indicate better predictive performance.</em>
+</p>
+
+The multi-agent ensemble achieved the lowest MAE of **$32.06**, 
+followed by GPT-5.1 with RAG ($33.21) and the QLoRA fine-tuned 
+Llama 3.2-3B ($47.39). The ensemble reduced MAE by **71.4%** 
+relative to the constant-price baseline, 47.9% relative to 
+XGBoost, and 3.5% relative to GPT-5.1 with RAG. These results 
+demonstrate the predictive potential of integrating fine-tuned 
+LLMs, semantic retrieval, and neural network models within 
+an ensemble framework.
+
 ## Technical Stack
 
 | Domain | Technologies |
