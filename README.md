@@ -32,6 +32,20 @@ demonstrate the predictive potential of integrating fine-tuned
 LLMs, semantic retrieval, and neural network models within 
 an ensemble framework.
 
+## Interactive Application Demo
+
+<p align="center">
+  <img src="data/plots/ProductPriceAI_Gradio_UI.png"
+       alt="ProductPriceAI multi-agent price prediction interface"
+       width="950">
+</p>
+
+<p align="center">
+  <em><strong>Figure 2.</strong> Gradio-based interface demonstrating
+  multi-agent price prediction, execution logs, estimated-versus-listed
+  price comparison, and prediction history.</em>
+</p>
+
 ## Technical Stack
 
 | Domain | Technologies |
