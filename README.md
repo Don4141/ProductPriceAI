@@ -46,6 +46,10 @@ an ensemble framework.
   price comparison, and prediction history.</em>
 </p>
 
+ProductPriceAI provides an interactive Gradio interface that integrates a fine-tuned Llama 3.2-3B model, GPT-5.1 with RAG, 
+and a trained artificial neural network into a unified multi-agent price prediction framework. The application supports 
+real-time agent execution logs, estimated-versus-listed price comparisons and session-based prediction history.
+
 ## Technical Stack
 
 | Domain | Technologies |
