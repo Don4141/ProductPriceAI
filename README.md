@@ -1,6 +1,6 @@
 # ProductPriceAI
 
-ProductPriceAI is an end-to-end AI and machine learning framework for predicting e-commerce product prices from unstructured textual descriptions. The project integrates traditional machine learning, deep learning, parameter-efficient LLM fine-tuning, Retrieval-Augmented Generation (RAG), and multi-agent ensemble modeling into an interactive price prediction application.
+ProductPriceAI is an end-to-end AI and machine learning framework for predicting product prices from unstructured textual descriptions. The project integrates traditional machine learning, deep learning, parameter-efficient LLM fine-tuning, Retrieval-Augmented Generation (RAG), and multi-agent ensemble modeling into an interactive price prediction application.
 
 ## Project Highlights
 
