@@ -4,22 +4,23 @@ import threading
 import math
 import time
 import re
+import html
+import inspect
 
 from collections import deque
 
 import gradio as gr
-import numpy as np
-import pandas as pd
 import plotly.graph_objects as go
-import plotly.express as px
 
-from sklearn.manifold import TSNE
 from agents.ensemble_agent import EnsembleAgent
 
 
 # ============================================================
 # Logging Handler
 # ============================================================
+
+DASHBOARD_CSS = '\n.gradio-container {background:#f7faff !important; color:#10254b; max-width:1600px !important; margin:auto;}\n.hero {background:linear-gradient(110deg,#103b70,#347fb9);color:white;border-radius:12px;padding:22px;text-align:center;}\n.hero strong {font-size:34px;letter-spacing:-1px;}\n.hero span {font-size:20px;border-left:2px solid #ffffff99;padding-left:16px;margin-left:16px;}\n.hero p {margin:10px 0 0;color:white;font-size:15px;}\n#dashboard {gap:16px;align-items:flex-start;}\n.panel {background:white !important;border:1px solid #c4d3e7 !important;border-radius:12px !important;overflow:hidden;padding:10px !important;}\n.panel-title {background:linear-gradient(100deg,#e0ebf9,#f0f5fc);color:#10254b;font-size:20px;font-weight:750;margin:0;padding:12px;border-radius:7px;}\n#predict-button {background:#ff7900 !important;color:white !important;border:none !important;align-self:center;font-weight:700;min-height:48px;}\n.price-summary {display:grid;grid-template-columns:1.25fr .8fr 1.1fr;gap:10px;background:#e3effc;border:1px solid #9fc6f3;border-radius:12px;padding:18px 12px;color:#10254b;}\n.price-summary>div {display:flex;flex-direction:column;gap:8px;min-width:0;}\n.price-summary>div+div {border-left:1px solid #a9bdd7;padding-left:12px;}\n.price-summary span {font-size:14px;font-weight:600;}\n.price-summary strong {font-size:clamp(24px,3vw,44px);color:#073b79;line-height:1.1;}\n.price-summary b {font-size:clamp(14px,1.8vw,25px);overflow-wrap:anywhere;}\n.difference {color:#164e36;}\n.timeline {max-height:440px;overflow:auto;padding:4px;}\n.event {display:flex;gap:10px;background:#edf3fa;border-radius:8px;margin:6px 0;padding:10px;color:#10254b;font-size:13px;overflow-wrap:anywhere;}\n.event-dot {flex:0 0 22px;height:22px;border-radius:50%;background:#6482a4;color:white;text-align:center;line-height:22px;}\n.event-dot.done {background:#169447;}\n.event small {color:#60738d;}\n.empty {padding:24px;color:#60738d;}\n.history-scroll {max-height:350px;overflow:auto;}\n.history-table {width:100%;border-collapse:collapse;font-size:13px;color:#10254b;background:white;}\n.history-table th {background:#123f70;color:white;text-align:left;padding:10px;position:sticky;top:0;}\n.history-table td {padding:10px;border-bottom:1px solid #dce5f1;overflow-wrap:anywhere;}\n.history-table td:nth-child(2) {background:#e6f0fc;font-weight:700;}\n.history-table td:last-child {font-weight:700;}\n.dashboard-footer {background:#e5edf8;color:#334b69;text-align:center;border-radius:8px;padding:12px;font-size:13px;}\n@media(max-width:700px){.hero span{display:block;border:0;margin:8px 0 0;padding:0}.price-summary{grid-template-columns:1fr}.price-summary>div+div{border-left:0;border-top:1px solid #a9bdd7;padding:8px 0 0}}\n'
+
 
 class QueueHandler(logging.Handler):
     """Capture agent execution logs for display in the UI."""
@@ -75,41 +76,87 @@ class App:
     # --------------------------------------------------------
 
     def price_plot(self, estimate=None, listed_price=None):
-        """Generate a bar chart comparing product prices."""
-
+        """Compare available prices using horizontal bars."""
         labels, prices, colors = [], [], []
-
-        if estimate is not None:
-            labels.append("Estimated Price")
-            prices.append(estimate)
-            colors.append("#2563EB")
-
-        if listed_price is not None:
-            labels.append("Listed Price")
-            prices.append(listed_price)
-            colors.append("#94A3B8")
-
-        fig = go.Figure(
-            go.Bar(
-                x=labels,
-                y=prices,
-                text=[f"${p:,.2f}" for p in prices],
-                textposition="auto",
-                marker_color=colors
-            )
-        )
-
+        for label, price, color in [
+            ("Estimated Price", estimate, "#0863c7"),
+            ("Listed Price", listed_price, "#647b98")
+        ]:
+            if price is not None:
+                labels.append(label)
+                prices.append(price)
+                colors.append(color)
+        fig = go.Figure(go.Bar(
+            x=prices, y=labels, orientation="h", marker_color=colors,
+            text=[f"${p:,.2f}" for p in prices], textposition="auto",
+            textfont=dict(color="white", size=15),
+            hovertemplate="%{y}: $%{x:,.2f}<extra></extra>"
+        ))
         fig.update_layout(
-            title="Product Price Comparison",
-            yaxis_title="Price (USD)",
-            yaxis=dict(rangemode="tozero"),
-            template="plotly_white",
-            height=350,
-            showlegend=False,
-            margin=dict(l=40, r=20, t=50, b=40)
+            template="plotly_white", height=205, showlegend=False,
+            margin=dict(l=125, r=25, t=12, b=45),
+            xaxis=dict(title="Price (USD)", rangemode="tozero"),
+            yaxis=dict(autorange="reversed"), bargap=0.32,
+            font=dict(color="#10254b", size=13),
+            paper_bgcolor="white", plot_bgcolor="white"
         )
-
         return fig
+
+    @staticmethod
+    def result_cards(estimate="—", listed=None, comparison="—"):
+        """Render escaped, dynamically updated price summary cards."""
+        listed_text = f"${listed:,.2f}" if listed else "—"
+        difference = comparison.removeprefix("Listed − Estimated: ")
+        return f'''<div class="price-summary">
+          <div><span>Estimated Product Price</span><strong>{html.escape(estimate)}</strong></div>
+          <div><span>Listed Price</span><b>{listed_text}</b></div>
+          <div><span>Listed − Estimated</span><b class="difference">{html.escape(difference)}</b></div>
+        </div>'''
+
+    @staticmethod
+    def render_logs(raw):
+        """Present observed agent events without inventing predictions."""
+        if not raw:
+            return '<div class="empty">Agent execution will appear here.</div>'
+        rows = []
+        for line in raw.splitlines():
+            if not line.strip():
+                continue
+            match = re.match(r"^\[([^]]+)\]\s*\[([^]]+)\]\s*(.*)$", line)
+            if match:
+                stamp, agent, message = match.groups()
+                title = html.escape(agent)
+                detail = html.escape(message)
+                stamp = html.escape(stamp)
+            else:
+                title, detail, stamp = "Execution", html.escape(line), ""
+            done = any(word in line.lower() for word in ("completed", "complete", "returning", "pre-processed"))
+            icon = "✓" if done else "•"
+            rows.append(f'<div class="event"><span class="event-dot {"done" if done else ""}">{icon}</span><div><b>{title}</b> <small>{stamp}</small><div>{detail}</div></div></div>')
+        return '<div class="timeline">' + ''.join(rows) + '</div>'
+
+    @staticmethod
+    def render_history(history):
+        """Render session history with escaped product descriptions."""
+        def money(value, signed=False):
+            if value is None:
+                return "—"
+            return f"${value:+,.2f}" if signed else f"${value:,.2f}"
+        rows = []
+        for description, estimate, listed, difference in history or []:
+            rows.append(f'<tr><td>{html.escape(str(description))}</td><td>{money(estimate)}</td><td>{money(listed)}</td><td>{money(difference, True)}</td></tr>')
+        return '<div class="history-scroll"><table class="history-table"><thead><tr><th>Product Description</th><th>Estimated Price (USD)</th><th>Listed Price (USD)</th><th>Difference (USD)</th></tr></thead><tbody>' + (''.join(rows) or '<tr><td colspan="4">No predictions yet.</td></tr>') + '</tbody></table></div>'
+
+    def dashboard_callback(self, callback, description, listed_price, history):
+        """Adapt existing six-output callbacks to the styled dashboard."""
+        result = callback(description, listed_price, history)
+        updates = [result] if isinstance(result, tuple) else result
+        for estimate, comparison, logs, plot, table, state in updates:
+            # Preserve Gradio skip updates from the original generator.
+            history_html = gr.skip() if isinstance(table, dict) else self.render_history(table)
+            shown_listed = listed_price if callback == self.predict and listed_price and math.isfinite(listed_price) and listed_price > 0 else None
+            yield (self.result_cards(estimate, shown_listed, comparison),
+                   self.render_logs(logs), plot, history_html, state)
 
     # --------------------------------------------------------
     # Diagnostic Test: Static Output Rendering
@@ -402,303 +449,56 @@ class App:
             print("Prediction callback cleanup completed.", flush=True)
 
     # --------------------------------------------------------
-    # Three-Dimensional Semantic Embedding Visualization
-    # --------------------------------------------------------
-
-    def get_embedding_plot(self, max_datapoints=800):
-        """
-        Retrieve existing ChromaDB embeddings and project
-        them into three-dimensional space using t-SNE.
-        """
-
-        # Retrieve embeddings and associated product information
-        results = self.collection.get(
-            limit=max_datapoints,
-            include=["embeddings", "metadatas", "documents"]
-        )
-
-        if results["embeddings"] is None:
-            raise gr.Error("No embeddings were retrieved.")
-
-        embeddings = np.asarray(results["embeddings"])
-
-        if embeddings.ndim != 2 or len(embeddings) < 3:
-            raise gr.Error("Insufficient embeddings for visualization.")
-
-        # Reduce high-dimensional embeddings to three dimensions
-        vectors = TSNE(
-            n_components=3,
-            perplexity=min(30, len(embeddings) - 1),
-            init="random",
-            random_state=42
-        ).fit_transform(embeddings)
-
-        # Organize projected embeddings and product metadata
-        df = pd.DataFrame({
-            "X": vectors[:, 0],
-            "Y": vectors[:, 1],
-            "Z": vectors[:, 2],
-            "Category": [
-                (metadata or {}).get("category", "Unknown")
-                for metadata in results["metadatas"]
-            ],
-            "Description": [
-                (document or "")[:150]
-                for document in results["documents"]
-            ]
-        })
-
-        # Generate an interactive 3D scatterplot
-        fig = px.scatter_3d(
-            df,
-            x="X",
-            y="Y",
-            z="Z",
-            color="Category",
-            hover_name="Description",
-            title="3D Semantic Product Embeddings",
-            template="plotly_white",
-            labels={
-                "X": "t-SNE Dimension 1",
-                "Y": "t-SNE Dimension 2",
-                "Z": "t-SNE Dimension 3"
-            }
-        )
-
-        fig.update_traces(
-            marker=dict(size=3, opacity=0.7)
-        )
-
-        fig.update_layout(
-            height=500,
-            margin=dict(l=0, r=0, b=0, t=50),
-            scene=dict(
-                aspectmode="manual",
-                aspectratio=dict(x=1.5, y=1.5, z=1),
-                camera=dict(
-                    eye=dict(x=1.6, y=1.6, z=0.8)
-                )
-            )
-        )
-
-        return fig
-
-    # --------------------------------------------------------
     # Gradio User Interface
     # --------------------------------------------------------
 
     def build(self, mode="production"):
-        """
-        Construct the ProductPrice.ai interface.
-
-        Modes:
-            production: Execute actual ensemble inference.
-            static: Test static output rendering.
-            streaming: Test generator-based output streaming.
-        """
-
-        callbacks = {
-            "production": self.predict,
-            "static": self.test_prediction,
-            "streaming": self.test_streaming
-        }
-
+        """Build the responsive two-column prediction dashboard."""
+        callbacks = {"production": self.predict, "static": self.test_prediction,
+                     "streaming": self.test_streaming}
         if mode not in callbacks:
             raise ValueError(f"Unsupported application mode: {mode}")
 
-        with gr.Blocks(
-            title="ProductPrice.ai",
-            fill_width=True
-        ) as ui:
-
-            # Maintain session-specific prediction history
+        options = {"title": "ProductPrice.ai", "fill_width": True}
+        if "css" in inspect.signature(gr.Blocks).parameters:
+            options["css"] = DASHBOARD_CSS
+        with gr.Blocks(**options) as ui:
             history = gr.State([])
-
-            # Application title and description
-            gr.Markdown(
-                """
-                # ProductPrice.ai
-                ### Multi-Agent AI Price Prediction Framework
-
-                Estimate product prices using a fine-tuned
-                Llama 3.2-3B model, GPT-5.1 with Retrieval-Augmented
-                Generation, and a trained Artificial Neural Network.
-                """
-            )
-
+            gr.HTML('''<header class="hero"><div><strong>ProductPrice.ai</strong>
+                <span>Multi-Agent AI Price Prediction Framework</span></div>
+                <p>Fine-tuned Llama 3.2-3B · GPT-5.1 with RAG · Artificial Neural Network</p></header>''')
             if mode != "production":
-                gr.Markdown(
-                    f"**Diagnostic mode: {mode.upper()}** — "
-                    "No predictive models will be executed."
-                )
+                gr.Markdown(f"**Diagnostic mode: {mode.upper()}** — no predictive models are executed.")
+            with gr.Row(elem_id="dashboard", equal_height=False):
+                with gr.Column(scale=5, min_width=320):
+                    with gr.Group(elem_classes=["panel"]):
+                        gr.HTML('<h2 class="panel-title">✎ Product Description</h2>')
+                        description = gr.Textbox(show_label=False, lines=4,
+                            placeholder="Enter product name, brand, features and specifications...")
+                        with gr.Row():
+                            listed_price = gr.Number(label="Listed Price (USD)", value=0,
+                                minimum=0, info="0 = unknown", precision=2)
+                            predict_button = gr.Button("▶ Predict Price", variant="primary", elem_id="predict-button")
+                    with gr.Group(elem_classes=["panel"]):
+                        gr.HTML('<h2 class="panel-title">▤ Agent Execution Log</h2>')
+                        logs = gr.HTML(self.render_logs(""))
+                with gr.Column(scale=7, min_width=320):
+                    summary = gr.HTML(self.result_cards())
+                    with gr.Group(elem_classes=["panel"]):
+                        gr.HTML('<h2 class="panel-title">▥ Product Price Comparison</h2>')
+                        plot = gr.Plot(value=self.price_plot(), show_label=False)
+                    with gr.Group(elem_classes=["panel"]):
+                        gr.HTML('<h2 class="panel-title">◷ Prediction History</h2>')
+                        history_table = gr.HTML(self.render_history([]))
+            gr.HTML('<footer class="dashboard-footer">AI-generated price estimates · Not verified real-time retail prices</footer>')
 
-            # ------------------------------------------------
-            # Product Input and Prediction Results
-            # ------------------------------------------------
+            def run_prediction(description, listed_price, history):
+                yield from self.dashboard_callback(callbacks[mode], description, listed_price, history)
 
-            with gr.Row():
-
-                with gr.Column(scale=2):
-
-                    description = gr.Textbox(
-                        label="Product Description",
-                        placeholder=(
-                            "Enter product name, brand, features "
-                            "and relevant specifications..."
-                        ),
-                        lines=5
-                    )
-
-                    listed_price = gr.Number(
-                        label="Listed Price (USD) — Optional",
-                        value=0,
-                        minimum=0,
-                        info="Leave at 0 if the listed price is unknown."
-                    )
-
-                    predict_button = gr.Button(
-                        "Predict Product Price",
-                        variant="primary"
-                    )
-
-                    gr.Examples(
-                        examples=[
-                            [
-                                "HyperX QuadCast USB condenser "
-                                "microphone for gaming and streaming"
-                            ],
-                            [
-                                "Shure MV7+ professional podcast "
-                                "microphone with USB-C and XLR outputs"
-                            ],
-                            [
-                                "Sony WH-1000XM5 wireless "
-                                "noise-canceling headphones"
-                            ]
-                        ],
-                        inputs=[description]
-                    )
-
-                with gr.Column(scale=1):
-
-                    estimate = gr.Textbox(
-                        label="Estimated Product Price (USD)",
-                        interactive=False
-                    )
-
-                    comparison = gr.Textbox(
-                        label="Price Comparison",
-                        interactive=False
-                    )
-
-            # ------------------------------------------------
-            # Execution Logs and Price Visualization
-            # ------------------------------------------------
-
-            with gr.Row():
-
-                with gr.Column(scale=1):
-
-                    logs = gr.Textbox(
-                        label="Multi-Agent Execution Logs",
-                        lines=15,
-                        max_lines=20,
-                        interactive=False,
-                        autoscroll=True
-                    )
-
-                with gr.Column(scale=1):
-
-                    plot = gr.Plot(
-                        value=self.price_plot(),
-                        label="Product Price Comparison"
-                    )
-
-            # ------------------------------------------------
-            # Prediction History
-            # ------------------------------------------------
-
-            gr.Markdown("### Prediction History")
-
-            history_table = gr.Dataframe(
-                headers=[
-                    "Product Description",
-                    "Estimated Price ($)",
-                    "Listed Price ($)",
-                    "Difference ($)"
-                ],
-                datatype=[
-                    "str",
-                    "number",
-                    "number",
-                    "number"
-                ],
-                value=[],
-                wrap=True,
-                interactive=False,
-                max_height=400
-            )
-
-            # ------------------------------------------------
-            # Semantic Embedding Visualization
-            # ------------------------------------------------
-
-            with gr.Accordion(
-                "Explore Semantic Product Embeddings",
-                open=False
-            ):
-
-                gr.Markdown(
-                    "Explore the semantic relationships among "
-                    "a subset of product embeddings stored in ChromaDB."
-                )
-
-                embedding_button = gr.Button(
-                    "Visualize 3D Product Embeddings"
-                )
-
-                embedding_plot = gr.Plot(
-                    label="Semantic Product Embeddings"
-                )
-
-                embedding_button.click(
-                    fn=self.get_embedding_plot,
-                    inputs=[],
-                    outputs=[embedding_plot]
-                )
-
-            # ------------------------------------------------
-            # Prediction Event
-            # ------------------------------------------------
-
-            predict_button.click(
-                fn=callbacks[mode],
-                inputs=[
-                    description,
-                    listed_price,
-                    history
-                ],
-                outputs=[
-                    estimate,
-                    comparison,
-                    logs,
-                    plot,
-                    history_table,
-                    history
-                ],
-                concurrency_limit=1,
-                show_progress="hidden"
-            )
-
-            # Application disclaimer
-            gr.Markdown(
-                """
-                *Prices are AI-generated estimates based on learned
-                pricing relationships and retrieved product information.
-                They do not represent verified real-time retail prices.*
-                """
-            )
-
+            predict_button.click(fn=run_prediction,
+                inputs=[description, listed_price, history],
+                outputs=[summary, logs, plot, history_table, history],
+                concurrency_limit=1, show_progress="hidden")
         return ui
 
     # --------------------------------------------------------
@@ -708,7 +508,12 @@ class App:
     def run(self, share=False, auth=None, mode="production"):
         """Launch the ProductPrice.ai Gradio application."""
 
-        return self.build(mode=mode).queue().launch(
+        ui = self.build(mode=mode).queue()
+        options = {}
+        if "css" in inspect.signature(ui.launch).parameters:
+            options["css"] = DASHBOARD_CSS
+        return ui.launch(
+            **options,
             share=share,
             auth=auth,
             inbrowser=False,
